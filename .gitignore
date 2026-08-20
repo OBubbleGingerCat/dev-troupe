@@ -71,6 +71,17 @@ instance/
 # Sphinx documentation
 docs/_build/
 
+# Local design drafts
+docs/draft/
+
+# Local Codex work logs
+task_plan.md
+findings.md
+progress.md
+
+# Troupe runtime diagnostics
+.troupe/
+
 # PyBuilder
 .pybuilder/
 target/

@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dev-troupe"
+version = "0.1.0"
+description = "A durable Troupe production for continuous agent-driven development"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "markdown-it-py>=2.2",
+    "mcp[cli]>=1.28,<2",
+    "PyYAML>=6.0",
+    "troupe>=0.1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[project.scripts]
+dev-troupe = "dev_troupe.cli:main"
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"dev_troupe.resources" = ["*.md"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"

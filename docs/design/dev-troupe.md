@@ -244,7 +244,7 @@ Project Manager 每次 activation 返回一个结构化 Action。MVP 允许：�
 
 ProjectController 为每个 ready Step 创建一个 Step Group。StepController 从 ProjectState 冻结 Step definition、相关 Spec Feature、Acceptance Criteria、当时的 development frontier、已有澄清和 Review 表，并为该 Step Group 准备独立 workspace。Builder 与 Reviewer 使用同一 candidate worktree；Reviewer 不得留下修改，StepController 在每次 Review 后独立检查 HEAD 和 worktree clean 状态。
 
-Builder 负责理解 Step、实现代码、补充测试、形成普通 Git commit，并为预期产物和每项 Acceptance Criteria 提供可定位证据。Builder 可以使用环境允许的通用开发工具；返回的 candidate OID 只是 locator，必须由 StepController 验证。
+Builder 负责理解 Step、实现代码、补充测试、形成普通 Git commit，并为预期产物和每项 Acceptance Criteria 提供可定位证据。Builder 可以使用环境允许的通用开发工具；返回的 candidate OID 只是 locator，必须由 StepController 验证。candidate 相对本轮 build base 的全部变更路径必须由 Step 声明的 artifact path 覆盖；临时计划、scratch 文件和其他 Step 的产物不得进入 candidate。
 
 StepController 在精确 candidate 上独立运行 Project 配置的 build、lint 和测试 gate。gate 通过后 Reviewer 才开始工作。Reviewer 在一次性 inspection workspace 中检查同一个 candidate，可以运行命令或做临时实验，但不能发布修改。
 
@@ -258,7 +258,7 @@ Reviewer 对每项 Acceptance Criteria 返回 accepted 或 rejected，并维护�
 - Builder 与 Reviewer 必须是职责分离的 Actor，并由确定性 StepController 协调。
 - Builder 和 Reviewer 不得读取 ProjectState、其他 Step Group 的 workspace 或未集成 candidate。
 - dev-troupe 不得要求 Builder 或 Reviewer 只能使用固定的专用开发工具。
-- StepController 必须验证 candidate 来源、Git ancestry、workspace 完整性、expected artifacts 和 execution fence。
+- StepController 必须验证 candidate 来源、Git ancestry、workspace 完整性、非空变更、全部 changed paths 均落在 expected artifacts 内，以及 execution fence。
 - Project gate 必须由 StepController 在精确 candidate 上独立执行，不得信任 Builder 自报的测试结果。
 - Reviewer 必须逐项判断全部 Acceptance Criteria，不得返回整体 approved 代替逐项结果。
 - Builder 必须可以对不合理或超范围 finding 执行 pushback；Reviewer 必须选择澄清后重新打开或撤回。

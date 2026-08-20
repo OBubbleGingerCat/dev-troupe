@@ -134,6 +134,21 @@ class ManagedGit:
         )
         return result.returncode == 0
 
+    def changed_paths(self, base_oid: str, candidate_oid: str) -> tuple[str, ...]:
+        result = _run_git(
+            [
+                "--git-dir",
+                str(self.git_dir),
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                base_oid,
+                candidate_oid,
+            ]
+        )
+        return tuple(path for path in result.stdout.split("\0") if path)
+
     def tree_has_path(self, commit_oid: str, path: str) -> bool:
         result = _run_git(
             [

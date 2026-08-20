@@ -96,6 +96,7 @@ def test_managed_git_uses_real_objects_and_worktrees(tmp_path: Path) -> None:
 
     assert managed.object_exists(candidate_oid)
     assert managed.is_ancestor(source_oid, candidate_oid)
+    assert managed.changed_paths(source_oid, candidate_oid) == ("src/first.txt",)
     assert managed.tree_has_path(candidate_oid, "src/first.txt")
     managed.update_ref("refs/dev-troupe/frontier", candidate_oid, source_oid)
     assert managed.frontier() == candidate_oid

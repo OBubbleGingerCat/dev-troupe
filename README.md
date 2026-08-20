@@ -8,6 +8,8 @@ one development frontier. PM-created PR checkpoint nodes publish stage Pull
 Requests.
 
 The product contract is [`docs/design/dev-troupe.md`](docs/design/dev-troupe.md).
+The first live self-hosted run is recorded in
+[`docs/experiments/path-inventory.md`](docs/experiments/path-inventory.md).
 
 ## Flow
 

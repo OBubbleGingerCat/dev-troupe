@@ -245,6 +245,25 @@ class StepController:
             raise ControllerError("Builder candidate is not based on its frozen frontier")
 
         artifacts = {item["artifact_id"]: item for item in step.definition["artifacts"]}
+        artifact_paths = tuple(
+            self._repository_path(str(item["path"])) for item in artifacts.values()
+        )
+        changed_paths = self.git.changed_paths(build_base, candidate.commit_oid)
+        if not changed_paths:
+            raise ControllerError("Builder candidate did not create a repository change")
+        unexpected_paths = tuple(
+            path
+            for path in changed_paths
+            if not any(
+                path == artifact_path or path.startswith(f"{artifact_path}/")
+                for artifact_path in artifact_paths
+            )
+        )
+        if unexpected_paths:
+            raise ControllerError(
+                "Builder candidate changed paths outside the Step artifacts: "
+                + ", ".join(unexpected_paths)
+            )
         criteria = {
             item["ac_id"]: item for item in step.definition["acceptance_criteria"]
         }

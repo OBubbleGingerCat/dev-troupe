@@ -56,11 +56,16 @@ class DevTroupeService:
         self._project_tasks: dict[str, asyncio.Task[None]] = {}
         self._project_failures: dict[str, str] = {}
         self._submission_lock = asyncio.Lock()
+        self._dispatch_event: asyncio.Event | None = None
+        self._dispatch_task: asyncio.Task[None] | None = None
+        self._scheduled_projects: set[str] = set()
         self._closed = False
 
     def close(self) -> None:
         if any(not task.done() for task in self._project_tasks.values()):
             raise RuntimeError("cannot close dev-troupe while Project runners are active")
+        if self._dispatch_task is not None and not self._dispatch_task.done():
+            raise RuntimeError("cannot close dev-troupe while Scene dispatcher is active")
         if not self._closed:
             self.state.close()
             self._closed = True
@@ -74,6 +79,12 @@ class DevTroupeService:
         }
 
     async def shutdown(self) -> None:
+        if self._dispatch_task is not None:
+            self._dispatch_task.cancel()
+            await asyncio.gather(self._dispatch_task, return_exceptions=True)
+            self._dispatch_task = None
+            self._dispatch_event = None
+            self._scheduled_projects.clear()
         tasks = tuple(self._project_tasks.values())
         for task in tasks:
             task.cancel()
@@ -81,6 +92,26 @@ class DevTroupeService:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._project_tasks.clear()
         self.close()
+
+    def start_scene_dispatcher(self) -> None:
+        if self._dispatch_task is not None and not self._dispatch_task.done():
+            raise RuntimeError("Scene dispatcher is already running")
+        self._dispatch_event = asyncio.Event()
+        self._dispatch_task = asyncio.create_task(
+            self._dispatch_projects(),
+            name="dev-troupe-scene-dispatcher",
+        )
+        self.schedule_active_projects()
+
+    async def _dispatch_projects(self) -> None:
+        assert self._dispatch_event is not None
+        while True:
+            await self._dispatch_event.wait()
+            self._dispatch_event.clear()
+            project_ids = tuple(self._scheduled_projects)
+            self._scheduled_projects.clear()
+            for project_id in project_ids:
+                self._start_project_task(project_id)
 
     async def submit_spec(
         self,
@@ -254,6 +285,23 @@ class DevTroupeService:
         return tuple(scheduled)
 
     def schedule_project(self, project_id: str) -> bool:
+        existing = self._project_tasks.get(project_id)
+        if existing is not None and not existing.done():
+            return False
+        project = self.state.get_project(project_id)
+        if project.status is not ProjectStatus.ACTIVE:
+            return False
+        if self._dispatch_task is not None and not self._dispatch_task.done():
+            if project_id in self._scheduled_projects:
+                return False
+            assert self._dispatch_event is not None
+            self._scheduled_projects.add(project_id)
+            self._dispatch_event.set()
+            return True
+        self._start_project_task(project_id)
+        return True
+
+    def _start_project_task(self, project_id: str) -> bool:
         existing = self._project_tasks.get(project_id)
         if existing is not None and not existing.done():
             return False

@@ -101,7 +101,7 @@ class Production(troupe.Production):
         self.endpoint = f"http://{arguments.host}:{arguments.port}/mcp"
 
     async def scene(self) -> None:
-        self.service.schedule_active_projects()
+        self.service.start_scene_dispatcher()
         print(f"dev-troupe MCP: {self.endpoint}", flush=True)
         await self.server.run_streamable_http_async()
 

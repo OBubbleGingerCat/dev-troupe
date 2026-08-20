@@ -79,6 +79,9 @@ task_plan.md
 findings.md
 progress.md
 
+# Troupe runtime diagnostics
+.troupe/
+
 # PyBuilder
 .pybuilder/
 target/

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,8 @@ import pytest
 from dev_troupe.domain import (
     BuilderAsk,
     BuilderResult,
+    CandidateDelivery,
+    Evidence,
     GraphNode,
     NodeKind,
     NodeStatus,
@@ -281,6 +284,91 @@ class FailingBuilder(BuilderPort):
         raise RuntimeError("deliberate independent Step failure")
 
 
+class OutOfScopeBuilder(ScriptedBuilder):
+    async def build(self, invocation: BuilderInvocation) -> BuilderResult:
+        result = await super().build(invocation)
+        extra = invocation.workspace / "unplanned.txt"
+        extra.write_text("outside the Step artifact set\n", encoding="utf-8")
+        git(invocation.workspace, "add", "unplanned.txt")
+        git(invocation.workspace, "commit", "-qm", "add unplanned artifact")
+        return CandidateDelivery(
+            commit_oid=git(invocation.workspace, "rev-parse", "HEAD"),
+            artifact_evidence=result.artifact_evidence,
+            acceptance_evidence=result.acceptance_evidence,
+            findings=result.findings,
+        )
+
+
+class NoChangeBuilder(BuilderPort):
+    async def build(self, invocation: BuilderInvocation) -> BuilderResult:
+        artifact = invocation.step.definition["artifacts"][0]
+        criterion = invocation.step.definition["acceptance_criteria"][0]
+        evidence = Evidence(claim="no change", paths=("README.md",))
+        return CandidateDelivery(
+            commit_oid=git(invocation.workspace, "rev-parse", "HEAD"),
+            artifact_evidence={str(artifact["artifact_id"]): evidence},
+            acceptance_evidence={str(criterion["ac_id"]): evidence},
+        )
+
+
+class FixedBuilderStepGroupFactory:
+    def __init__(self, builder: BuilderPort) -> None:
+        self.builder = builder
+
+    def create(
+        self,
+        project: Project,
+        step: GraphNode,
+        workspace: Path,
+    ) -> StepGroupActors:
+        del project, step, workspace
+        return StepGroupActors(builder=self.builder, reviewer=ScriptedReviewer())
+
+
+@pytest.mark.parametrize(
+    ("builder", "error"),
+    [
+        (
+            OutOfScopeBuilder(),
+            "changed paths outside the Step artifacts: unplanned.txt",
+        ),
+        (NoChangeBuilder(), "did not create a repository change"),
+    ],
+)
+def test_step_rejects_candidates_outside_its_declared_artifacts(
+    tmp_path: Path,
+    builder: BuilderPort,
+    error: str,
+) -> None:
+    source = tmp_path / "source"
+    source_oid = initialize_source(source, ("first",))
+    service = DevTroupeService(
+        data_root=tmp_path / "runtime",
+        project_manager=ScriptedProjectManager(),
+        step_groups=FixedBuilderStepGroupFactory(builder),
+        gate=AlwaysPassGate(),
+        publisher=FakePullRequestPublisher(),
+    )
+    try:
+        result = asyncio.run(
+            service.submit_spec(
+                repository=str(source),
+                commit_oid=source_oid,
+                spec_id="sample",
+            )
+        )
+        (step,) = tuple(
+            node
+            for node in service.state.nodes(result.project_id)
+            if node.kind is NodeKind.STEP
+        )
+        execution = service.state.execution_for_node(step.node_id)
+        assert step.status is NodeStatus.FAILED
+        assert error in str(execution.review["failure"])
+    finally:
+        service.close()
+
+
 class ToggleFailureStepGroupFactory:
     def __init__(self) -> None:
         self.fail_first = True
@@ -508,3 +596,53 @@ def test_pm_failure_stops_after_bounded_attempts_and_explicit_retry_resumes(
         asyncio.run(exercise())
     finally:
         service.close()
+
+
+scene_marker: ContextVar[str] = ContextVar("scene_marker", default="outside")
+
+
+class SceneContextProjectManager(ScriptedProjectManager):
+    async def act(self, invocation: ProjectManagerInvocation) -> ProjectAction:
+        assert scene_marker.get() == "scene"
+        return await super().act(invocation)
+
+
+def test_scene_dispatcher_preserves_scene_context_for_background_projects(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    source_oid = initialize_source(source, ("first",))
+    service = DevTroupeService(
+        data_root=tmp_path / "runtime",
+        project_manager=SceneContextProjectManager(),
+        step_groups=ScriptedStepGroupFactory(),
+        gate=AlwaysPassGate(),
+        publisher=FakePullRequestPublisher(),
+    )
+
+    async def exercise() -> None:
+        token = scene_marker.set("scene")
+        service.start_scene_dispatcher()
+        scene_marker.reset(token)
+        result = await service.submit_spec(
+            repository=str(source),
+            commit_oid=source_oid,
+            spec_id="sample",
+            background=True,
+        )
+        for _ in range(200):
+            checkpoints = [
+                node
+                for node in service.state.nodes(result.project_id)
+                if node.kind is NodeKind.PR_CHECKPOINT
+            ]
+            if checkpoints and all(
+                node.status is NodeStatus.SUBMITTED for node in checkpoints
+            ):
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("background Project did not become idle")
+        await service.shutdown()
+
+    asyncio.run(exercise())
